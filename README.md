@@ -82,6 +82,13 @@ PE → CLI header → metadata → #~ / #Strings / #US 表
 （`ldstr; ldsfld; brfalse.s; ldsfld; br.s; ldsfld; ldftn; newobj; dup; stsfld; ldnull; ldc.i4.2; newobj`）。
 若该段改用其它写法重写，工具会报"未识别"并跳过。
 
+## 下载
+
+- **只要工具**：进入 [`tools/`](tools/) 目录，分别下载 `PCLFix.ps1`、`PCL修复.bat`、`使用说明.txt`，放进同一个文件夹
+- **整包下载**：页面右上角 `Code` → `Download ZIP`，解压后用 `tools/` 里的文件
+
+不需要安装任何东西，Windows 自带的 PowerShell 就能跑。
+
 ## 用法
 
 **要求**：Windows + PCL 2.99.0.0
