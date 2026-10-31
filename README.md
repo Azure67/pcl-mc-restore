@@ -14,132 +14,247 @@
 
 ---
 
-## 背景
+## 这是什么
 
-PCL（Plain Craft Launcher 2）在 **2.99.0.0**（2026-10-20 发布）这一版移除了 MC 下载功能，
-官方 release note 原文：
+PCL（Plain Craft Launcher 2）在 **2.99.0.0**（2026-10-20 发布）这一版移除了 MC 下载功能，官方 release note 原文：
 
 > 为遵守相关法律法规，PCL 不再提供 MC 下载功能，非常抱歉 qwq……
 > 注：与网易微软麻将无关，中国式家长很神奇吧
 
-受影响的版本只有 **2.99.0.0**。2.14.0.0 及更早的版本功能正常，不需要本工具。
+受影响的是下载入口和整合包安装。本项目通过修改**你本机**的 PCL 程序文件，把这两条路径接回去。
 
-## 它做什么
+**只有 2.99.0.0 需要它。** 2.14.0.0 及更早版本功能正常，装了反而是多余的。
 
-| 功能 | 状态 |
+## 快速开始
+
+1. **完全退出 PCL**（包括右下角托盘图标，右键 → 退出）
+2. 下载 `tools/` 下的三个文件，放进同一个文件夹
+3. 双击 `PCL修复.bat`
+
+看到「修复完成，共 6 处」就成功了，打开 PCL 正常使用。
+
+> exe 不在工具旁边也没关系：把 `Plain Craft Launcher 2.exe` **拖到 `PCL修复.bat` 上**即可。
+
+**要求**：Windows + PowerShell（系统自带，无需安装任何东西）+ PCL 2.99.0.0
+
+## 下载
+
+| 方式 | 操作 |
 |---|---|
-| 下载 → 原版游戏（列出并安装 MC 各版本） | 恢复 |
-| 拖入 `.zip` / `.mrpack` 安装整合包 | 恢复 |
-| 整合包格式自动识别 | CurseForge / Modrinth / HMCL / MMC / MCBBS |
+| 只要工具 | 进 [`tools/`](tools/)，分别下载 `PCLFix.ps1`、`PCL修复.bat`、`使用说明.txt` |
+| 整包 | 页面右上 `Code` → `Download ZIP`，解压后用 `tools/` 里的文件 |
 
-## 原理
+## 它具体改了什么
 
-PCL 源码里有一个 `Const RestrictMcDownload As Boolean = True` 的编译期常量，
-于是所有 `If RestrictMcDownload Then ... Else ...` 的 **Else 分支被编译器整段删除**，
+源码里有一个 `Const RestrictMcDownload As Boolean = True` 的编译期常量，于是所有
+`If RestrictMcDownload Then ... Else ...` 的 **Else 分支被编译器整段删除**，
 `ModpackInstall` 退化成一个直接 `Throw` 的桩函数。
 
-本工具用等价的 IL 把那部分代码接回去：
+本工具用等价的 IL 把那部分接回去，共 6 处：
 
-1. **LoaderInit** —— 把"构造一个必然抛异常的假加载器"换回挂载真实的 `DlClientListLoader`
-2. **ModpackInstall** —— 把 `Throw` 换成对格式分发器的调用
-3. **finally** —— 取消提前 `Dispose`（否则分发器拿到的是已释放的 zip）
-4. **异常表** —— 收窄外层 `try` 范围（IL 规范禁止保护区内 `ret`）
-5. **分发器** —— 复用原本闲置的 `InstallPackLauncherPack` 方法体，
-   写入按 zip 根目录标记分派到 6 种格式的识别逻辑
+| # | 位置 | 改动 |
+|---|---|---|
+| 1 | `LoaderInit` | 把「构造一个必然抛异常的假加载器」换回挂载真实的 `DlClientListLoader` |
+| 2 | `ModpackInstall` 末尾 | `Throw` → 调用格式分发器 |
+| 3 | `ModpackInstall` 的 `finally` | 取消提前 `Dispose`（否则分发器拿到已释放的 zip） |
+| 4 | `ModpackInstall` 异常表 | 收窄外层 `try` 范围（IL 规范禁止保护区内 `ret`） |
+| 5 | `InstallPackLauncherPack` 方法头 | 方法体尺寸 219 → 123 字节 |
+| 6 | `InstallPackLauncherPack` 方法体 | 写入按 zip 根目录标记分派的格式识别器 |
 
-全部改动共 6 处，不改版本号、不动其它任何功能。
+不改版本号，不动皮肤、Mod 管理、启动等任何其它功能。
 
-## 兼容性设计
+整合包格式分派规则：
 
-**不依赖任何写死的文件偏移。** 运行时解析 exe 自己的 .NET 元数据：
+```
+mcbbs.packmeta      → InstallPackMCBBS
+mmc-pack.json       → InstallPackMMC
+modrinth.index.json → InstallPackModrinth
+manifest.json       → InstallPackCurseForge
+modpack.json        → InstallPackHMCL
+（都不匹配）        → InstallPackCompress
+```
+
+代价：`InstallPackLauncherPack` 原本的语义（zip 里再套 `modpack.zip` 的罕见格式）被占用，
+那类包今后走解压兜底，其余 6 种格式全部正常。
+
+## 兼容性设计：不靠文件偏移
+
+**这是本项目最关键的设计。** 早期版本按固定偏移改字节，一旦对方不是同一个构建就全部失效
+（同版本号的「快照版」和「普通版」体积差 5120 字节，所有偏移都不同）。
+
+现在改成运行时解析 exe 自己的 .NET 元数据：
 
 ```
 PE → CLI header → metadata → #~ / #Strings / #US 表
-  ├─ 在 #US 字符串堆按内容定位 "为遵守相关法律法规" / "关闭下载"
+  ├─ 在 #US 字符串堆里按内容定位「为遵守相关法律法规」/「关闭下载」
   ├─ 反查引用它们的 ldstr 指令，按后续指令骨架区分角色
   ├─ 解析 MethodDef 表按方法名拿 token / RVA
   ├─ 解析异常处理表，按 IL 偏移现算 try 范围
   └─ 用动态取到的 token 现场装配分发器 IL
 ```
 
-因此同一版本号的不同构建（快照版 / 普通版）都能处理。
+**一个写死的偏移都没有。** 因此同版本号的不同构建（快照版 / 普通版）都能处理。
 
-**判据分两层：**
+### 判据：先判断需不需要修
 
-- 主判据：源码常量字段 `RestrictMcDownload` 是否存在（改提示文案也还在）
-- 兜底判据：中文提示文本
+| 检测结果 | 行为 |
+|---|---|
+| 没有禁用标记 | 提示「本来就能用」，**一个字节都不写** |
+| 已经修过 | 提示「补丁已生效」，不重复写 |
+| 检测到限制 | 定位并修复 |
+| 结构不认识 | 输出诊断信息，**不改文件** |
+
+判据分两层，先用稳定的、再用易变的：
+
+- **主判据**：源码常量字段 `RestrictMcDownload` 是否存在（改了提示文案也还在）
+- **兜底判据**：中文提示文本
+
+## 支持的版本
+
+| 情况 | 支持 | 说明 |
+|---|---|---|
+| 2.99.0.0（快照版） | ✅ 已实测 | 5,985,280 字节 |
+| 2.99.0.0（普通版） | ✅ 预期支持 | 5,980,160 字节，结构一致即可定位 |
+| 2.14.0.0 及更早 | — 无需 | 本来功能正常 |
+| 未来小版本 | ⚠️ 大概率 | 方法结构不变即可 |
+| 未来大版本 | ❌ 可能不行 | 见下 |
 
 ### 已知边界
 
-| 情况 | 结果 |
-|---|---|
-| 同版本号不同构建 | 支持 |
-| 小版本更新（结构未变） | 大概率支持 |
-| 官方解除限制 | 正确识别为"无需修复" |
-| 大版本重构 | 可能定位失败 —— **但不会改动文件** |
+`LoaderInit` 的补丁点依赖 VB.NET 生成匿名委托缓存的固定 IL 骨架：
 
-`LoaderInit` 的补丁点依赖 VB.NET 生成匿名委托缓存的固定 IL 骨架
-（`ldstr; ldsfld; brfalse.s; ldsfld; br.s; ldsfld; ldftn; newobj; dup; stsfld; ldnull; ldc.i4.2; newobj`）。
-若该段改用其它写法重写，工具会报"未识别"并跳过。
+```
+ldstr; ldsfld; brfalse.s 07; ldsfld; br.s 16; ldsfld; ldftn; newobj;
+dup; stsfld; ldnull; ldc.i4.2; newobj
+```
 
-## 下载
+若该段改用其它写法重写，工具会报「未能在 N 处引用中识别出 IL 骨架」并跳过。
+这种情况下**不会弄坏文件**。
 
-- **只要工具**：进入 [`tools/`](tools/) 目录，分别下载 `PCLFix.ps1`、`PCL修复.bat`、`使用说明.txt`，放进同一个文件夹
-- **整包下载**：页面右上角 `Code` → `Download ZIP`，解压后用 `tools/` 里的文件
-
-不需要安装任何东西，Windows 自带的 PowerShell 就能跑。
-
-## 用法
-
-**要求**：Windows + PCL 2.99.0.0
-
-1. **完全退出 PCL**（含右下角托盘图标）
-2. 双击 `PCL修复.bat`
-3. 看到"修复完成"即可
-
-exe 不在工具旁边时，把 `Plain Craft Launcher 2.exe` **拖到 `PCL修复.bat` 上**。
-
-### 命令行
+## 命令行
 
 ```powershell
-# 只看状态
+# 只看状态（只读，不改文件）
 powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -Check
 
-# 输出诊断报告（排错用）
+# 输出诊断报告（反馈问题时用这个）
 powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -Report
 
 # 回滚到修复前
 powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -Restore
+
+# 手动指定 exe
+powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -ExePath "D:\path\to\PCL.exe"
 ```
 
-## 安全性
+## 实测记录
 
-- 改动前自动生成 `Plain Craft Launcher 2.exe.orig` 备份
-- 每处修改前逐字节校验，位置不符即跳过
-- 检测到"无限制版本"或"已修复"时**不写入任何字节**
-- 随时可用 `-Restore` 还原
+工具在以下内容上验证过（修复后均能正常安装）：
+
+| 内容 | 格式 | 结果 |
+|---|---|---|
+| Minecraft 26.3 | 原版 | 安装成功，`26.3.jar` 41,483,720 字节与 json 一致 |
+| 我的暮色超能力 | Modrinth（MC 1.7.10 + Forge） | 20 mod / 309.7 MB，overrides 完整 |
+| 愚者 0.3.0 | Modrinth（692 MB） | 正确路由到 Modrinth 分支 |
+| VanillaEra:FaresChron | CurseForge（MC 1.20.1 + Forge 47.3.22） | 334 mod 正常下载 |
+| REA Test Pack | CurseForge | overrides 内 config/mods 正确解压 |
 
 ## 常见问题
 
 **双击 bat 一闪而过**
 PCL 还在运行。任务管理器确认没有 `Plain Craft Launcher 2.exe` 后重试。
 
-**装整合包时弹"输入版本名称"**
+**提示「字节不匹配」或「不在已知适配列表」**
+版本不是 2.99.0.0，或结构已变化。工具没动你的文件。见下方「遇到问题怎么反馈」。
+
+**装整合包时弹「输入版本名称」**
 正常，CurseForge 格式的包都会问，随便起个名字。
 
-**拖整合包提示"无法确定适合的操作"**
-检查你拖的是不是整合包本体。有些"发布包"外面套了好几层文件夹
+**拖整合包提示「无法确定适合的操作」**
+检查你拖的是不是整合包本体。有些「发布包」外面套了好几层文件夹
 （同时含客户端、服务端、说明文档），要拖最里面那个整合包 zip。
 
 **PCL 升级后又不能用了**
 重新运行一次本工具。
+
+**杀毒软件报警**
+脚本类文件（`.bat` + `.ps1`）的常见误报。被拦时右键属性勾「解除锁定」，
+或直接跑 `PCLFix.ps1 -Check`（只读，不写文件）。
+
+## 遇到问题怎么反馈
+
+工具会自己判断能不能处理，**不会瞎改**。如果它说处理不了，请按下面步骤收集信息：
+
+### 1. 运行诊断
+
+```powershell
+powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -Report
+```
+
+### 2. 复制输出
+
+会打印类似这样的内容：
+
+```
+=== 诊断报告 ===
+  version              2.99.0.0
+  size                 5980160
+  sha256               CB4FA96A2CCCB1D111372E8F05CCD9CA7621097D57C343B70FAB6F420CC9C945
+  tokRestrict          0x700045EB
+  tokClose             0x7001498A
+  restrictField        存在(Literal=True)
+  loaderInit           0x2C79E
+  throwAt              0x105F6
+  launcherPackToken    0x060001F9
+  dispatcherLen        123
+  MC 下载（LoaderInit）        @0x2C79E  未修复
+  ...
+```
+
+### 3. 开 issue 并粘贴
+
+新建 issue，标题写上版本号，正文贴诊断报告，再补充一句：
+
+- 你的 PCL 从哪下载的（官网 / 快照通道 / 别人发的）
+- 是快照版还是普通版（PCL 设置 → 关于里能看到）
+
+### 反馈模板
+
+```markdown
+**PCL 版本**：2.99.0.0（快照版 / 普通版）
+**文件大小**：5980160 字节
+**问题**：运行工具后提示 ____
+
+<details>
+<summary>诊断报告</summary>
+
+（粘贴 -Report 的完整输出）
+
+</details>
+```
+
+之所以只要这些：所有定位结果都在报告里，有它们就能判断是「结构变了需要加适配」
+还是「版本本来就不用修」。**定位逻辑是模块化的（找字符串 → 找引用 → 认骨架），
+加适配通常只改一个判断，不需要重写。**
+
+仓库里也有现成的 issue 模板（[新建 issue](../../issues/new/choose) 时自动出现），
+填好环境信息就行。
+
+## 安全性
+
+- 改动前自动生成 `Plain Craft Launcher 2.exe.orig` 备份，另存一份带时间戳的到 `_备份/`
+- 每处修改前逐字节校验，位置不符即跳过
+- 检测到「无限制版本」或「已修复」时**不写入任何字节**
+- PCL 正在运行时拒绝执行
+- 随时可用 `-Restore` 还原
 
 ## 免责声明
 
 本工具仅修改**你本机上的** PCL 程序文件，用于恢复其原有功能。
 
 - 不包含 PCL 的任何源代码或二进制文件
-- 与 PCL 作者 **龙腾猫跃 / LTCat** 无关，未经其背书。PCL 项目地址：<https://github.com/Meloong-Git/PCL>
+- 与 PCL 作者 **龙腾猫跃 / LTCat** 无关，未经其背书。
+  PCL 项目地址：<https://github.com/Meloong-Git/PCL>
 - 使用前请自行备份，使用风险自负
 
 请遵守你所在地区的法律法规与软件许可协议。
@@ -160,5 +275,11 @@ It does **not** rely on hardcoded file offsets — it parses the assembly's own
 exception-handler table) to locate the patch sites, so different builds sharing
 the same version number are handled correctly.
 
+The tool first decides whether a patch is needed at all (by checking for the
+`RestrictMcDownload` constant field and its user-facing message), and writes
+nothing when the target is already fine or unrecognized.
+
 No PCL source code or binaries are included. Tested on PCL 2.99.0.0 (snapshot
-build). Use at your own risk; always keep a backup.
+build), Minecraft 26.3, and several CurseForge / Modrinth modpacks.
+
+Use at your own risk; always keep a backup. Licensed under MIT.
