@@ -1,7 +1,14 @@
-# PCL 下载 / 整合包 修复工具
+# PCL MC Restore
 
 > 恢复 PCL 2.99.0.0 中被移除的 **Minecraft 下载** 与 **整合包安装** 功能。
 > 不修改 PCL 源码，只在你本机的 exe 上做几处等价代码还原。
+
+> [!IMPORTANT]
+> **本项目是第三方独立工具，与 PCL 作者（龙腾猫跃 / LTCat）无关，未经其背书。**
+> PCL 官方仓库：<https://github.com/Meloong-Git/PCL>
+>
+> 本项目**不包含** PCL 的任何源代码或二进制文件，也不分发修改后的 PCL。
+> 所有修改都在用户本机执行，使用前请自行备份，风险自负。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -125,7 +132,7 @@ PCL 还在运行。任务管理器确认没有 `Plain Craft Launcher 2.exe` 后�
 本工具仅修改**你本机上的** PCL 程序文件，用于恢复其原有功能。
 
 - 不包含 PCL 的任何源代码或二进制文件
-- 与 PCL 作者（龙腾猫跃 / LTCatt）无关，未经其背书
+- 与 PCL 作者 **龙腾猫跃 / LTCat** 无关，未经其背书。PCL 项目地址：<https://github.com/Meloong-Git/PCL>
 - 使用前请自行备份，使用风险自负
 
 请遵守你所在地区的法律法规与软件许可协议。
