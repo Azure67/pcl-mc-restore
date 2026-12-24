@@ -144,10 +144,11 @@ PE → CLI header → metadata → #~ / #Strings / #US 表
 
 | 情况 | 支持 | 说明 |
 |---|---|---|
-| 2.99.2.0（快照版） | ✅ 已实测 | 6,047,232 字节，`get_HasDeveloperKey` 门控，改 6 处 |
+| 2.99.2.0（正式版） | ✅ 已实测 | 6,042,624 字节，`8799C6F7…` → `1183B46E…`，`get_HasDeveloperKey` 门控 6 处 |
+| 2.99.2.0（快照版） | ✅ 已实测 | 6,047,232 字节，`E06BBAF5…` → `7BFC649C…`，`get_HasDeveloperKey` 门控 6 处 |
 | 2.99.1.x | ⚠️ 预期支持 | 同为 `get_HasDeveloperKey` 门控（未实测） |
 | 2.99.0.0（快照版） | ✅ 已实测 | 5,985,280 字节，`RestrictMcDownload` 常量，改 6 处 |
-| 2.99.0.0（普通版） | ✅ 预期支持 | 5,980,160 字节，结构一致即可定位 |
+| 2.99.0.0（正式版） | ✅ 预期支持 | 5,980,160 字节，结构一致即可定位 |
 | 2.14.0.0 及更早 | — 无需 | 本来功能正常 |
 | 未来小版本 | ⚠️ 大概率 | 方法结构不变即可 |
 | 未来大版本 | ❌ 可能不行 | 见下 |
@@ -193,7 +194,8 @@ powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -ExePath "D:\path\to\PCL.exe
 | 愚者 0.3.0 | Modrinth（692 MB） | 正确路由到 Modrinth 分支 |
 | VanillaEra:FaresChron | CurseForge（MC 1.20.1 + Forge 47.3.22） | 334 mod 正常下载 |
 | REA Test Pack | CurseForge | overrides 内 config/mods 正确解压 |
-| 2.99.2.0 下载页 | — | 补丁后「下载 → 原版游戏」列出 26.4.1 版本列表 |
+| 2.99.2.0 快照版 下载页 | — | 补丁后「下载 → 原版游戏」列出 26.4.1 版本列表 |
+| 2.99.2.0 正式版 启动日志 | — | 程序版本：正式版 2.99.2.0 (421)，DlClientList Mojang 正常加载 |
 
 ## 常见问题
 
