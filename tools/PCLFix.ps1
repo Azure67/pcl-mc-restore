@@ -198,21 +198,27 @@ try {
 # ================= 1) 是否被阉割 =================
 Say ""
 Say "定位中..." Cyan
-$tokRestrict = GetUsToken '为遵守相关法律法规'
-$tokClose    = GetUsToken '关闭下载'
-# 主判据：源码里的 Const 字段 RestrictMcDownload（改提示文案也还在）
+$tokRestrict  = GetUsToken '为遵守相关法律法规'
+$tokRestrict2 = GetUsToken '不再提供 MC 下载功能'
+$tokClose     = GetUsToken '关闭下载'
+# 主判据：源码里的 Const 字段 RestrictMcDownload（2.99.0.0 风格）
 $fldRestrict = GetFieldByName 'RestrictMcDownload'
 $hasRestrictField = ($null -ne $fldRestrict)
 # 兜底判据：中文提示文本
-$hasRestrictText  = ($tokRestrict -ne 0)
-$hasRestrict = $hasRestrictField -or $hasRestrictText
+$hasRestrictText  = (($tokRestrict -ne 0) -or ($tokRestrict2 -ne 0))
+# 2.99.1+ 的门控：方法 get_HasDeveloperKey
+$mDevKey = GetMethodByName 'get_HasDeveloperKey'
+$hasDevGate = ($null -ne $mDevKey)
+$hasRestrict = $hasRestrictField -or $hasRestrictText -or $hasDevGate
 $diag = [ordered]@{}
- $diag['version'] = $item.VersionInfo.FileVersion
- $diag['size']    = $item.Length
- $diag['sha256']  = (Get-FileHash $ExePath -Algorithm SHA256).Hash
- $diag['tokRestrict'] = ('0x{0:X8}' -f $tokRestrict)
+$diag['version'] = $item.VersionInfo.FileVersion
+$diag['size']    = $item.Length
+$diag['sha256']  = (Get-FileHash $ExePath -Algorithm SHA256).Hash
+$diag['tokRestrict']  = ('0x{0:X8}' -f $tokRestrict)
+$diag['tokRestrict2'] = ('0x{0:X8}' -f $tokRestrict2)
 $diag['restrictField'] = if($fldRestrict){ '存在(Literal=' + $fldRestrict.Literal + ')' } else { '不存在' }
- $diag['tokClose']    = ('0x{0:X8}' -f $tokClose)
+$diag['tokClose']     = ('0x{0:X8}' -f $tokClose)
+$diag['devKeyMethod'] = if($mDevKey){ ('行#' + $mDevKey.Row + ' token=0x' + ('{0:X8}' -f $mDevKey.Token)) } else { '不存在' }
 
 if (-not $hasRestrict) {
     Say "  [结果] 没有下载限制标记 —— 该版本本来就能正常下载/装整合包" Green
@@ -221,15 +227,96 @@ if (-not $hasRestrict) {
     Pause-Exit
     return
 }
-Say ("  [结果] 检测到阉割标记（字段 RestrictMcDownload={0}，提示文本=0x{1:X8}）" -f $(if($hasRestrictField){'存在'}else{'缺失'}),$tokRestrict) Yellow
-if ($hasRestrictField -and -not $hasRestrictText) {
-    Say ""
-    Say "  注意：限制字段还在，但提示文案已经不是已知的那句。" Yellow
-    Say "  说明这个版本改过提示措辞，本工具的定位逻辑可能对不上。" Yellow
-    Say "  如果接下来提示未识别，请用 -Report 参数反馈。" Yellow
-    Say ""
+if ($hasDevGate) {
+    Say ("  [结果] 检测到门控方法 get_HasDeveloperKey（token=0x{0:X8}）—— 2.99.1 之后的限制方式" -f $mDevKey.Token) Yellow
+} else {
+    Say ("  [结果] 检测到阉割标记（字段 RestrictMcDownload={0}，提示文本=0x{1:X8}）" -f $(if($hasRestrictField){'存在'}else{'缺失'}),$tokRestrict) Yellow
+    if ($hasRestrictField -and -not $hasRestrictText) {
+        Say ""
+        Say "  注意：限制字段还在，但提示文案已经不是已知的那句。" Yellow
+        Say "  说明这个版本改过提示措辞，本工具的定位逻辑可能对不上。" Yellow
+        Say "  如果接下来提示未识别，请用 -Report 参数反馈。" Yellow
+        Say ""
+    }
 }
 
+# ================= 1b) 2.99.1+：get_HasDeveloperKey 门控 =================
+if ($hasDevGate) {
+    # 方法体范围（只认落在 IL 内的 call，排除数据段里的巧合字节）
+    $bodyRanges = @()
+    for($r=0; $r -lt $rows[6]; $r++){
+        $o=$tblOff[6]+$r*$w[6]; $rva=U32 $o
+        if($rva -eq 0){ continue }
+        $h=Rva2Off $rva
+        if($h -lt 0 -or ($h+12) -gt $bytes.Length){ continue }
+        $fl2=[BitConverter]::ToUInt16($bytes,$h)
+        if(($fl2 -band 3) -eq 3){ $cs2=U32 ($h+4); $co2=$h+12 } else { $cs2=$bytes[$h+1]; $co2=$h+1 }
+        if($cs2 -gt 0){ $bodyRanges += [pscustomobject]@{S=$co2;E=($co2+$cs2)} }
+    }
+    $dkBytes = [BitConverter]::GetBytes([uint32]$mDevKey.Token)
+    $dkSites = @()
+    for($i=0; $i -le $bytes.Length-5; $i++){
+        if(($bytes[$i] -eq 0x28 -or $bytes[$i] -eq 0x6F) -and
+           $bytes[$i+1] -eq $dkBytes[0] -and $bytes[$i+2] -eq $dkBytes[1] -and
+           $bytes[$i+3] -eq $dkBytes[2] -and $bytes[$i+4] -eq $dkBytes[3]){
+            $inBody=$false
+            foreach($br in $bodyRanges){ if($i -ge $br.S -and $i -lt $br.E){ $inBody=$true; break } }
+            if(-not $inBody){ continue }
+            # 调用后应紧跟条件分支（brtrue/brfalse）
+            $nx=$bytes[$i+5]
+            if($nx -ne 0x2C -and $nx -ne 0x2D -and $nx -ne 0x39 -and $nx -ne 0x3A){ continue }
+            $dkSites += $i
+        }
+    }
+    $diag['devKeySites'] = $dkSites.Count
+    Say ("  调用 get_HasDeveloperKey 的指令：{0} 处" -f $dkSites.Count)
+    foreach($s in $dkSites){ Say ("    @0x{0:X}" -f $s) DarkGray }
+
+    $dkPatch = [byte[]]@(0x17,0x00,0x00,0x00,0x00)   # ldc.i4.1 ; nop x4
+
+    if ($Report) {
+        Say ""
+        Say "=== 诊断报告 ===" Cyan
+        foreach($k in $diag.Keys){ Say ("  {0,-18} {1}" -f $k,$diag[$k]) }
+        if($dkSites.Count -gt 0){ Say ("  待修复：{0} 处（call get_HasDeveloperKey -> ldc.i4.1）" -f $dkSites.Count) Yellow }
+        else { Say "  没有 get_HasDeveloperKey 调用点" Green }
+        Pause-Exit; return
+    }
+    if ($Check) {
+        Say ""
+        if($dkSites.Count -gt 0){ Say ("  [未修复] 仍有 {0} 处 get_HasDeveloperKey 门控" -f $dkSites.Count) Yellow }
+        else { Say "  [已修复] 没有 get_HasDeveloperKey 调用点" Green }
+        Pause-Exit; return
+    }
+    if ($dkSites.Count -eq 0) {
+        Say ""
+        Say "这个文件已经修复过了，无需重复操作。" Green
+        Pause-Exit; return
+    }
+    if (Get-Process -Name 'Plain Craft Launcher 2' -ErrorAction SilentlyContinue) {
+        Say ""
+        Say "PCL 正在运行，请先完全退出（含托盘）再运行本工具。" Red
+        Pause-Exit; exit 1
+    }
+    if (-not (Test-Path $origFile)) { Copy-Item $ExePath $origFile; Say ("已保存原始备份：{0}" -f $origFile) DarkGray }
+    if (-not (Test-Path $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
+    Copy-Item $ExePath (Join-Path $bakDir ("Plain Craft Launcher 2.exe.before-patch-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    foreach($s in $dkSites){
+        for($k=0; $k -lt $dkPatch.Length; $k++){ $bytes[$s+$k] = $dkPatch[$k] }
+    }
+    [System.IO.File]::WriteAllBytes($ExePath, $bytes)
+    Say ""
+    Say ("修复完成：{0} 处 get_HasDeveloperKey 门控已改为恒真。" -f $dkSites.Count) Green
+    Say ("新 SHA256：{0}" -f (Get-FileHash $ExePath -Algorithm SHA256).Hash) DarkGray
+    Say ""
+    Say "现在可以：" Cyan
+    Say "  - 下载 -> 原版游戏：选版本点「开始下载」" Cyan
+    Say "  - 整合包：把 .zip/.mrpack 拖进 PCL 窗口（格式自动识别）" Cyan
+    Say ""
+    Say "PCL 升级后重跑本工具即可。" Yellow
+    Pause-Exit
+    return
+}
 # ================= 2) 定位 LoaderInit 补丁点 =================
 $closeRefs = Find-LdstrRefs $tokClose
 Say ("  `"关闭下载`" 的 ldstr 引用：{0} 处" -f $closeRefs.Count)
@@ -414,7 +501,7 @@ foreach($j in $jobs){ if(Test-Data $j.Off $j.Data){ $already++ } }
 if ($Report) {
     Say ""
     Say "=== 诊断报告 ===" Cyan
-    foreach($k in $report.Keys){ Say ("  {0,-22} {1}" -f $k,$diag[$k]) }
+    foreach($k in $diag.Keys){ Say ("  {0,-22} {1}" -f $k,$diag[$k]) }
     foreach($j in $jobs){ Say ("  {0,-26} @0x{1:X}  {2}" -f $j.Name,$j.Off,$(if(Test-Data $j.Off $j.Data){'已修复'}else{'未修复'})) }
     Pause-Exit; return
 }

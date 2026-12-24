@@ -44,7 +44,7 @@ PCL（Plain Craft Launcher 2）在 **2.99.0.0**（2026-10-20 发布）这一版�
 | 只要工具 | 进 [`tools/`](tools/)，分别下载 `PCLFix.ps1`、`PCL修复.bat`、`使用说明.txt` |
 | 整包 | 页面右上 `Code` → `Download ZIP`，解压后用 `tools/` 里的文件 |
 
-## 它具体改了什么
+## 它具体改了什么（2.99.0.0）
 
 源码里有一个 `Const RestrictMcDownload As Boolean = True` 的编译期常量，于是所有
 `If RestrictMcDownload Then ... Else ...` 的 **Else 分支被编译器整段删除**，
@@ -77,6 +77,36 @@ modpack.json        → InstallPackHMCL
 代价：`InstallPackLauncherPack` 原本的语义（zip 里再套 `modpack.zip` 的罕见格式）被占用，
 那类包今后走解压兜底，其余 6 种格式全部正常。
 
+## 2.99.1 之后：限制方式变了
+
+2.99.1.0 重做了更新流程，还顺手把限制从「编译期常量」改成了**运行时判断**：
+
+```vb
+If HasDeveloperKey Then
+    ' 正常流程：显示下载页 / 安装整合包 / 修改版本
+Else
+    加载线程「关闭下载」出错：PCL 不再提供 MC 下载功能，非常抱歉 qwq……
+End If
+```
+
+`RestrictMcDownload` 常量和「为遵守相关法律法规」那句话都没了，所以旧判据会误报“无需修复”。
+
+现在的做法是：按方法名找到 `ModSecret.get_HasDeveloperKey`，把它被调用的 **6 处** `call`
+指令替换成 `ldc.i4.1`（恒真）：
+
+| # | 调用点 | 所属 |
+|---|---|---|
+| 1 | `ModpackInstall`（选择压缩文件） | ModModpack |
+| 2 | `ModpackInstall`（安装主体） | ModModpack |
+| 3 | `LoaderInit`（下载页加载器） | PageDownloadInstall |
+| 4 | `LoadInstanceFinished`（修改版本） | PageDownloadModify |
+| 5 | `InitializeStackResourceVersions`（资源详情） | PageDownloadResourceDetail |
+| 6 | `_Lambda$__0`（拖拽处理器） | FormMain |
+
+即 `call get_HasDeveloperKey`（5 字节）→ `ldc.i4.1; nop; nop; nop; nop`。
+只改调用点，不动方法体（方法体带异常表，整段改写容易出问题）。
+
+`get_HasDeveloperKey` 正常用户返回 false——所以限制生效。改成恒真后，所有下载相关入口放行。
 ## 兼容性设计：不靠文件偏移
 
 **这是本项目最关键的设计。** 早期版本按固定偏移改字节，一旦对方不是同一个构建就全部失效
@@ -106,14 +136,17 @@ PE → CLI header → metadata → #~ / #Strings / #US 表
 
 判据分两层，先用稳定的、再用易变的：
 
-- **主判据**：源码常量字段 `RestrictMcDownload` 是否存在（改了提示文案也还在）
-- **兜底判据**：中文提示文本
+- **主判据（2.99.1+）**：是否存在 `get_HasDeveloperKey` 方法
+- **主判据（2.99.0.0）**：源码常量字段 `RestrictMcDownload` 是否存在（改了提示文案也还在）
+- **兜底判据**：中文提示文本（「为遵守相关法律法规」或「不再提供 MC 下载功能」）
 
 ## 支持的版本
 
 | 情况 | 支持 | 说明 |
 |---|---|---|
-| 2.99.0.0（快照版） | ✅ 已实测 | 5,985,280 字节 |
+| 2.99.2.0（快照版） | ✅ 已实测 | 6,047,232 字节，`get_HasDeveloperKey` 门控，改 6 处 |
+| 2.99.1.x | ⚠️ 预期支持 | 同为 `get_HasDeveloperKey` 门控（未实测） |
+| 2.99.0.0（快照版） | ✅ 已实测 | 5,985,280 字节，`RestrictMcDownload` 常量，改 6 处 |
 | 2.99.0.0（普通版） | ✅ 预期支持 | 5,980,160 字节，结构一致即可定位 |
 | 2.14.0.0 及更早 | — 无需 | 本来功能正常 |
 | 未来小版本 | ⚠️ 大概率 | 方法结构不变即可 |
@@ -130,6 +163,8 @@ dup; stsfld; ldnull; ldc.i4.2; newobj
 
 若该段改用其它写法重写，工具会报「未能在 N 处引用中识别出 IL 骨架」并跳过。
 这种情况下**不会弄坏文件**。
+
+以上是 2.99.0.0 的边界。2.99.1+ 只依赖方法名 `get_HasDeveloperKey` 和调用点的指令形态，对结构变化更宽容。
 
 ## 命令行
 
@@ -158,6 +193,7 @@ powershell -ExecutionPolicy Bypass -File PCLFix.ps1 -ExePath "D:\path\to\PCL.exe
 | 愚者 0.3.0 | Modrinth（692 MB） | 正确路由到 Modrinth 分支 |
 | VanillaEra:FaresChron | CurseForge（MC 1.20.1 + Forge 47.3.22） | 334 mod 正常下载 |
 | REA Test Pack | CurseForge | overrides 内 config/mods 正确解压 |
+| 2.99.2.0 下载页 | — | 补丁后「下载 → 原版游戏」列出 26.4.1 版本列表 |
 
 ## 常见问题
 
